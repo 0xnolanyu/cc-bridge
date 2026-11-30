@@ -4,6 +4,11 @@
 All notable changes to this project are documented in this file.
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.2.5] - 2026-11-30
+### Added
+- Bridge supervisor (register-all.js): archived sessions are now excluded absolutely — reads the DSH WorkspaceRegistry archive set (`~/.dsh/storages/workspace.json` → `global.archivedSessionIds`) and retires any running bridge for an archived session; the pinned `dsh-architect` channel is exempt.
+- Bridge supervisor: 7-day activity gate — a session stays bridged only while its event-stream file (`session.v4.jsonl.zstd`) mtime is within 7 days; stale bridges are auto-retired, and a session comes back automatically the next scan tick (~30s) after it receives a new message (mtime refresh).
+
 ## [0.2.4] - 2026-11-21
 
 ### Added

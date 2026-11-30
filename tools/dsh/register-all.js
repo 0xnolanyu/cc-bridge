@@ -16,7 +16,7 @@ const { spawn, execSync } = require('child_process');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { titleOf, sanitizeName } = require('./dsh-titles');
+const { titleOf, sanitizeName, findEventFile } = require('./dsh-titles');
 
 const HERE = __dirname;
 const NODE = process.execPath;
@@ -25,6 +25,28 @@ const LOG = path.join(os.homedir(), '.cc-bridge', 'supervisor.log');
 // 改名冷却：同一会话两次改名至少间隔这么久（防"名字比对失真 → 每轮误杀"的抖动）
 const RENAME_COOLDOWN_MS = 10 * 60 * 1000;
 const RENAMED_AT = new Map();
+// 7 天活跃门：事件文件 mtime ≤7 天才算活会话；超龄不上桥、在桥的退役。
+// 会话收到新消息 → 事件文件 mtime 刷新 → 下一轮 scan 自动回桥（即"发条消息就上桥"）。
+const ACTIVE_DAYS = 7;
+const ACTIVE_MS = ACTIVE_DAYS * 86400 * 1000;
+
+// 已归档会话集（绝对排除）：~/.dsh/storages/workspace.json global.archivedSessionIds
+// （DSH WorkspaceRegistry 的注册表全局归档集，归档只是标记不摘 sessionIds 槽位——所以必须显式排除）
+function archivedSessions() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.dsh', 'storages', 'workspace.json'), 'utf8'));
+    const ids = (raw && raw.global && raw.global.archivedSessionIds) || [];
+    return new Set(ids.flatMap(id => [id, id.replace(/^session-/, '')]));
+  } catch (_) { return new Set(); }
+}
+
+// 会话最后活跃时间 = 事件流文件 mtime（session.v4.jsonl.zstd）
+function lastActivityOf(sessionId) {
+  try {
+    const f = findEventFile(sessionId.replace(/^session-/, ''));
+    return f ? fs.statSync(f).mtimeMs : null;
+  } catch (_) { return null; }
+}
 
 function log(line) {
   try { fs.appendFileSync(LOG, `[${new Date().toISOString()}] ${line}\n`); } catch (_) {}
@@ -98,8 +120,9 @@ function scan({ dry = false, only = null } = {}) {
     ['session-18daa312-ca62-45b3-a687-73f5604015d5', 'dsh-architect'],
   ]);
   const used = new Set();
+  const ARCHIVED = archivedSessions();
 
-  let spawned = 0, renamed = 0, skipped = 0;
+  let spawned = 0, renamed = 0, skipped = 0, retired = 0;
   const plan = [];
   for (const [wsId, w] of Object.entries(rows)) {
     for (const s of w.sessionIds || []) {
@@ -117,6 +140,28 @@ function scan({ dry = false, only = null } = {}) {
       }
       if (used.has(name)) name += '-' + s.slice(-4);
       used.add(name);
+      // 规则1（绝对）：已归档会话不上桥；在桥的立即退役。PINNED 豁免（主通道永不归档）。
+      if (!PINNED.has(s) && (ARCHIVED.has(s) || ARCHIVED.has(s.replace(/^session-/, '')))) {
+        const pid = running.get(s);
+        if (pid) {
+          plan.push(['RETIRE-ARCH', name, s]);
+          if (!dry) { try { process.kill(pid); retired++; } catch (_) {} }
+        } else if (dry) plan.push(['SKIP-ARCH', name, s]);
+        continue;
+      }
+      // 规则2：7 天活跃门。超龄不上桥、在桥的退役；发消息 mtime 刷新后下轮自动回桥。PINNED 豁免。
+      if (!PINNED.has(s)) {
+        const mtime = lastActivityOf(s);
+        const cold = mtime === null || Date.now() - mtime > ACTIVE_MS;
+        if (cold) {
+          const pid = running.get(s);
+          if (pid) {
+            plan.push(['RETIRE-COLD', name, s]);
+            if (!dry) { try { process.kill(pid); retired++; } catch (_) {} }
+          } else if (dry) plan.push(['SKIP-COLD', name, s]);
+          continue;
+        }
+      }
       const pid = running.get(s);
       if (pid) {
         // 桥活着但名字过期（会话后来改了标题）→ 杀掉，下一轮按新名重拉。
@@ -160,7 +205,7 @@ function scan({ dry = false, only = null } = {}) {
   }
   if (spawned || renamed || !WATCH) {
     for (const [tag, name, s] of plan) log(`${tag} ${name.padEnd(36)} ${s}`);
-    log(`--- spawned=${spawned} renamed=${renamed} skippedRunning=${skipped}${WATCH ? ' [watch]' : ''}`);
+    log(`--- spawned=${spawned} renamed=${renamed} retired=${retired} skippedRunning=${skipped}${WATCH ? ' [watch]' : ''}`);
   }
   cleanGhosts();
   return { spawned, renamed, skipped };
