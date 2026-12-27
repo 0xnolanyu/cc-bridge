@@ -1,6 +1,6 @@
 {
   "name": "cc-bridge-plugin",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -12,18 +12,18 @@
     "index.js",
     "cordis.patch.yml",
     "locale/*.json",
-    "docs",
+    "README.md",
     "icon.svg"
   ],
   "dependencies": {
-    "cc-msg-bridge": "^0.2.0"
+    "cc-msg-bridge": "^0.3.0"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
   },
-  "description": "Two-way messaging between DSH sessions and Claude Code sessions: CC needs zero setup (built-in SendMessage reaches a named DSH session); DSH gets native cc_send / cc_who / cc_status tools.",
+  "description": "Message Claude Code sessions from your DSH session and read their replies (cc_who / cc_send / cc_recv / cc_status tools); Claude Code needs zero setup. / 让 DSH 会话与 Claude Code 会话互发消息：会话内多出 cc_who / cc_send / cc_recv / cc_status 四个工具，CC 侧零安装。",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/0xnolanyu/cc-bridge.git",

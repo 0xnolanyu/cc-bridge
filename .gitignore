@@ -2,3 +2,6 @@ node_modules/
 *.log
 .DS_Store
 Thumbs.db
+.tmp-*.md
+test/*.out.txt
+test/agy-spawn-*.txt

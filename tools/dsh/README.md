@@ -10,10 +10,19 @@ cc-bridge 本体只解决 CC 侧（注册表 peer + wire 协议）；本目录�
    收到 CC 的 peer 消息立即格式化成 `📡 cc·<from> → dsh·<self> · hh:mm｜正文` 并 push 注入该 DSH 会话；
    推送失败进重试队列不丢消息。env：`DSH_SESSION_ID`（必填）、`BRIDGE_NAME`、`DSH_PUSH_URL`（默认动态发现）。
 3. **register-all.js --watch** — supervisor 守护：每 30s 扫描全部 DSH 会话
-   （`~/.dsh/storages/workspace.json` + `session.v4.jsonl.zstd` 里的 `session/title` 事件取标题），
-   自动为新会话上桥（命名 `dsh-<短id5>（<标题24字>）`）、补拉死桥、清理注册表幽灵记录。
-   固定名桥用 env `PINNED_SESSIONS="session-xxx=dsh-architect"` 指定。
+    （`~/.dsh/storages/workspace.json` + `session.v4.jsonl.zstd` 里的 `session/title` 事件取标题），
+    自动为新会话上桥（命名 `dsh-<短id5>（<标题24字>）`）、跟随会话改名、补拉死桥、清理注册表幽灵记录。
+    幽灵有两种：daemon 已退出的死记录；以及 daemon 退出后 **pid 被别的进程复用**的记录（只看「pid 是否存活」会把它当成活桥）——
+    后者按进程创建时刻与记录里的 `startedAt` 相差超过 10 分钟来识别，守护模式连续两轮命中才删，一次性运行当轮即删。
+    新会话需在近 7 天内活跃才上桥，已归档的会话自动退役。
+    固定名桥用 env `PINNED_SESSIONS="session-xxx=dsh-architect"` 指定。
    单实例锁 `~/.cc-bridge/supervisor.lock`；daemon 经 PowerShell `Start-Process` 孤儿化拉起（脱离 supervisor 活树）。
+   同时扫描 agy（Antigravity）会话：最近活跃的 2 个各挂一只 `agy-<短id5>（<标题>）` 桥（见 `tools/agy/agy-bridge.js`）。
+   agy 桥的「回复转发」默认**关闭**（agy 用自己的 `cc_send` 明确回信；转发器只能看到碎片化的步骤文本，会抢在真实回复前把半截进度当答案转出去）。
+   需要时给 supervisor 设 `AGY_REPLY_WATCH=1`，它会透传给每只 agy 桥。
+
+**改了桥的代码后让它生效**：`cc-bridge bridges restart`（= `node register-all.js --restart` 停 supervisor 并杀掉全部 dsh-/agy- daemon → 等管道释放 → 拉起新 supervisor 全量重拉）。
+`cc-bridge bridges status` 看 supervisor 与各桥状态；`cc-bridge bridges stop` 只停 supervisor、桥不动。
 
 辅助：**bridge-up.js** 单会话手动拉桥；**dsh-titles.js** 会话标题提取；**bridges-up.cmd + invisible.vbs** 无窗口启动链。
 
@@ -33,9 +42,14 @@ cd tools/dsh
 node bridge-up.js --name dsh-architect --session session-xxxxxxxx          # 单会话
 node register-all.js                                                        # 全量上桥（一次性）
 node register-all.js --watch                                                # 常驻守护（推荐）
+node register-all.js --stop                                                 # 只停 supervisor
+node register-all.js --restart                                              # 停 supervisor + 杀全部桥（随后 --watch 全量重拉）
 ```
 
 CC 侧即可 `SendMessage to "dsh-a8c82（战略研究）"` 或短 id `"dsh-a8c82"`；DSH 侧用 MCP `cc_send` / CLI `cc-bridge send`。
+
+**寻址一律用桥名**。Claude Code `ListAgents` 里显示的 6 位 hex 只是桥管道路径的显示别名，桥一重启就变，不是地址。
+`cc_who` 的 `session=` 列给出每只桥背后真正的会话（`dsh:xxxxxxxx` / `agy:xxxxxxxx`），同名桥靠它区分。
 
 ## 前提
 

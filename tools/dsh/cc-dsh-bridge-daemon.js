@@ -62,7 +62,8 @@ function clearSessionMap() {
 async function main() {
   if (!SESSION_ID) { console.error('DSH_SESSION_ID or --session required'); process.exit(2); }
   fs.mkdirSync(path.dirname(LOG), { recursive: true });
-  const peer = new Peer({ name: NAME, pipePath: '\\\\.\\pipe\\cc-msg-' + NAME });
+  // Publish the DSH session id we serve, so peers can map bridge name → real session (cc_who `session`).
+  const peer = new Peer({ name: NAME, pipePath: '\\\\.\\pipe\\cc-msg-' + NAME, sessionId: SESSION_ID });
   await peer.start();
   writeSessionMap();
   for (const sig of ['SIGINT', 'SIGTERM', 'exit']) {

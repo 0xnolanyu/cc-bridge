@@ -1,7 +1,8 @@
 {
   "name": "@local/dsh-cc-bridge-native",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "private": true,
+  "description": "CC Bridge 原生工具：为每个 DSH 会话注册 cc_send / cc_who / cc_status 原生工具（与 tools/dsh 的每会话常驻桥配套）。/ CC Bridge native tools: registers cc_send / cc_who / cc_status for the calling DSH session (pairs with the per-session bridges in tools/dsh).",
   "files": [
     "cordis.patch.yml"
   ],

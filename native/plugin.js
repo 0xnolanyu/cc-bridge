@@ -7,7 +7,7 @@
 // publish the package and insert by package subpath 'cc-msg-bridge/native'.
 'use strict';
 
-const { Peer } = require('../lib/peer');
+const { Peer, shortSession } = require('../lib/peer');
 const registry = require('../lib/registry');
 
 function shortOf(sessionId) {
@@ -81,15 +81,20 @@ const ccSend = {
 
 const ccWho = {
   name: 'cc_who',
-  description: 'List live Claude Code sessions/peers visible on this machine (name, status, pid, version).',
+  description:
+    'List live agent sessions/peers visible on this machine (DSH, Claude Code, Antigravity). ' +
+    'Each row: name, status, pid, version, session (the underlying DSH session / agy conversation, e.g. dsh:18daa312 or agy:7eee3e5f, when the peer published one). ' +
+    'Address peers by `name` — it is the stable address (short-id prefixes like dsh-a8c82 also resolve). ' +
+    'The 6-hex id Claude Code shows in ListAgents is only a display alias of the pipe path and can change when a bridge restarts; never address by it.',
   parameters: { type: 'object', properties: {}, additionalProperties: false },
   output: {
     schema: { type: 'object' },
-    render: (_a, v) => [{ type: 'text', text: (v.peers || []).map((p) => `${p.name}  ${p.status || ''} pid=${p.pid} v=${p.version || ''}`).join('\n') || '(none)' }],
+    render: (_a, v) => [{ type: 'text', text: (v.peers || []).map((p) => `${p.name}  ${p.status || ''} pid=${p.pid} v=${p.version || ''}${p.session ? ' session=' + p.session : ''}`).join('\n') || '(none)' }],
   },
   async execute() {
     const peers = registry.listPeers().map((p) => ({
       name: p.name, status: p.status, pid: p.pid, version: p.version, kind: p.kind,
+      session: shortSession(p),
     }));
     return { count: peers.length, peers };
   },

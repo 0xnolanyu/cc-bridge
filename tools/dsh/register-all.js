@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * register-all.js — 全量 DSH 会话动态注册桥（幂等；--watch=守护模式）
- *   node register-all.js [--dry] [--only <sessionId>] [--watch]
+ *   node register-all.js [--dry] [--only <sessionId>] [--watch] [--stop] [--restart]
+ *   - --stop    : 杀 supervisor（daemon 不动）
+ *   - --restart : 杀 supervisor + 全部 dsh-/agy- daemon（随后用 --watch 全量重拉）
  * 规则:
  *   - 来源 ~/.dsh/storages/workspace.json tables.workspaces 的 sessionIds
  *   - peer 名 = 'dsh-<短id5>（<标题>）'（取 session/title 事件；无会话标题时写「未命名」，不借用工作区名）
@@ -29,6 +31,8 @@ const RENAMED_AT = new Map();
 // 会话收到新消息 → 事件文件 mtime 刷新 → 下一轮 scan 自动回桥（即"发条消息就上桥"）。
 const ACTIVE_DAYS = 7;
 const ACTIVE_MS = ACTIVE_DAYS * 86400 * 1000;
+// v0.3: 同时扫 agy（Antigravity）会话——conversations/<id>.db 按 mtime 活跃门取最新 AGY_MAX 个，逐个拉 agy-bridge
+const AGY_MAX = 2; // 最多给最近 N 个活跃 agy 会话建桥（防名册刷屏）
 
 // 已归档会话集（绝对排除）：~/.dsh/storages/workspace.json global.archivedSessionIds
 // （DSH WorkspaceRegistry 的注册表全局归档集，归档只是标记不摘 sessionIds 槽位——所以必须显式排除）
@@ -53,19 +57,28 @@ function log(line) {
   console.log(line);
 }
 
-// 返回 Map<sessionId, pid>。只从 PowerShell 输出里取 ASCII（pid、--session）：
-// supervisor 跑在隐藏控制台里，输出编码不是 UTF-8，中文桥名经 stdout 会变成 '?'，不能拿来比对。
+// 返回 { dsh: Map<sessionId, pid>, agy: Map<convId, pid>, nodes: Map<pid, 进程创建时刻ms> }。
+// 只从 PowerShell 输出里取 ASCII（pid、创建时刻、--session）：supervisor 跑在隐藏控制台里，
+// 输出编码不是 UTF-8，中文桥名经 stdout 会变成 '?'，不能拿来比对。
+// windowsHide 必须开：supervisor 若是无控制台启动（detached / cc-bridge bridges start），
+// 每个子进程都会被 Windows 分配一个全新的可见控制台 → 每 30s 闪一次黑窗。
 function runningBridges() {
   const out = execSync(
-    `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name='node.exe'\\" | ForEach-Object { '' + $_.ProcessId + ' ' + $_.CommandLine }"`,
-    { encoding: 'utf8' }
+    `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name='node.exe'\\" | ForEach-Object { '' + $_.ProcessId + ' ' + $(if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }) + ' ' + $_.CommandLine }"`,
+    { encoding: 'utf8', windowsHide: true, timeout: 20000 }
   );
   const map = new Map();
+  const agy = new Map();
+  const nodes = new Map();
   for (const line of out.split('\n')) {
+    const n = /^\s*(\d+)\s(\d{13}|0)\s/.exec(line || '');
+    if (n) nodes.set(Number(n[1]), Number(n[2]));
     const m = /^\s*(\d+)\s.*--session\s+(\S+)/.exec(line || '');
     if (m) map.set(m[2], Number(m[1]));
+    const a = /^\s*(\d+)\s.*--conversation\s+(\S+)/.exec(line || '');
+    if (a) agy.set(a[2], Number(a[1]));
   }
-  return map;
+  return { dsh: map, agy, nodes };
 }
 
 // 在线桥当前名字：读 daemon 自己写的会话映射文件（UTF-8 JSON），且文件里的 pid 必须就是在线进程
@@ -81,9 +94,15 @@ function pidAlive(pid) {
   try { process.kill(Number(pid), 0); return true; } catch (_) { return false; }
 }
 
-// 清理死 daemon 的注册表幽灵（只动 name 以 dsh- 开头的记录，不碰 CC 自己的会话）
-function cleanGhosts() {
-  let removed = 0;
+// 清理死 daemon 的注册表幽灵（只动 name 以 dsh-/agy- 开头的记录，不碰 CC 自己的会话）。
+// nodes（runningBridges().nodes）给了的话，还清理「pid 复用型」幽灵：daemon 早已退出，但 Windows
+// 把它的 pid 发给了别的进程（见过：发给 supervisor 自己拉起的 conhost）→ pidAlive 误判为活，
+// cc_who 里就多一行永远不死的假桥。判定：该 pid 不在 node 清单里，或进程创建时刻与登记
+// 时刻相差超过 10 分钟。守护模式要连续两轮命中才删（防清单偶发漏项误删活桥）；一次性运行只看本轮。
+const GHOST_SEEN = new Map();
+const PID_REUSE_TOLERANCE_MS = 10 * 60 * 1000;
+function cleanGhosts(nodes) {
+  let removed = 0, dead = 0, reused = 0;
   let entries = [];
   try { entries = fs.readdirSync(SESSIONS_DIR); } catch (_) { return 0; }
   const byPid = new Map();
@@ -91,18 +110,29 @@ function cleanGhosts() {
     const m = /^(\d+)\.(json|[0-9a-f]{64}\.key)$/.exec(f);
     if (m) { if (!byPid.has(m[1])) byPid.set(m[1], []); byPid.get(m[1]).push(f); }
   }
+  const drop = (files) => { for (const f of files) { try { fs.rmSync(path.join(SESSIONS_DIR, f)); removed++; } catch (_) {} } };
   for (const [pid, files] of byPid) {
-    if (pidAlive(pid)) continue;
+    const pidNum = Number(pid);
     const json = files.find(f => f.endsWith('.json'));
-    let ours = false;
+    let rec = null;
     if (json) {
-      try { const rec = JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, json), 'utf8')); ours = typeof rec.name === 'string' && rec.name.startsWith('dsh-'); }
-      catch (_) { ours = false; }
+      try { rec = JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, json), 'utf8')); } catch (_) { rec = null; }
     }
+    const ours = !!(rec && typeof rec.name === 'string' && /^dsh-|^agy-/.test(rec.name));
     if (!ours) continue;
-    for (const f of files) { try { fs.rmSync(path.join(SESSIONS_DIR, f)); removed++; } catch (_) {} }
+    if (!pidAlive(pidNum)) { drop(files); dead++; continue; }
+    const born = nodes && nodes.get(pidNum);
+    const mismatch = !!nodes && (born === undefined
+      || (born > 0 && Math.abs(born - Number(rec.startedAt)) > PID_REUSE_TOLERANCE_MS));
+    if (!mismatch) { GHOST_SEEN.delete(pidNum); continue; }
+    const hits = (GHOST_SEEN.get(pidNum) || 0) + 1;
+    GHOST_SEEN.set(pidNum, hits);
+    if (hits < (WATCH ? 2 : 1)) continue;
+    GHOST_SEEN.delete(pidNum);
+    drop(files); reused++;
+    log(`ghost (pid reused by another process): removed record pid=${pidNum} name=${rec.name}`);
   }
-  if (removed) log(`ghost cleanup: removed ${removed} registry files`);
+  if (removed) log(`ghost cleanup: removed ${removed} registry files (dead=${dead} pid-reuse-records=${reused})`);
   return removed;
 }
 
@@ -142,7 +172,7 @@ function scan({ dry = false, only = null } = {}) {
       used.add(name);
       // 规则1（绝对）：已归档会话不上桥；在桥的立即退役。PINNED 豁免（主通道永不归档）。
       if (!PINNED.has(s) && (ARCHIVED.has(s) || ARCHIVED.has(s.replace(/^session-/, '')))) {
-        const pid = running.get(s);
+        const pid = running.dsh.get(s);
         if (pid) {
           plan.push(['RETIRE-ARCH', name, s]);
           if (!dry) { try { process.kill(pid); retired++; } catch (_) {} }
@@ -154,7 +184,7 @@ function scan({ dry = false, only = null } = {}) {
         const mtime = lastActivityOf(s);
         const cold = mtime === null || Date.now() - mtime > ACTIVE_MS;
         if (cold) {
-          const pid = running.get(s);
+          const pid = running.dsh.get(s);
           if (pid) {
             plan.push(['RETIRE-COLD', name, s]);
             if (!dry) { try { process.kill(pid); retired++; } catch (_) {} }
@@ -162,7 +192,7 @@ function scan({ dry = false, only = null } = {}) {
           continue;
         }
       }
-      const pid = running.get(s);
+      const pid = running.dsh.get(s);
       if (pid) {
         // 桥活着但名字过期（会话后来改了标题）→ 杀掉，下一轮按新名重拉。
         // 名字只用 daemon 自己写的映射文件比对；拿不到名字就不动（宁可名字旧，不可误杀）。
@@ -193,7 +223,7 @@ function scan({ dry = false, only = null } = {}) {
       try {
         execSync(
           'powershell -NoProfile -Command "$env:BRIDGE_NAME=' + q(name) + '; $env:DSH_SESSION_ID=' + q(s) + '; Start-Process -WindowStyle Hidden -FilePath ' + q(NODE) + ' -ArgumentList @(' + argList + ')"',
-          { timeout: 15000 }
+          { timeout: 15000, windowsHide: true }
         );
       } catch (e) {
         log('spawn FAILED ' + name + ': ' + String(e && e.message || e).slice(0, 120));
@@ -203,22 +233,116 @@ function scan({ dry = false, only = null } = {}) {
       plan.push(['NEW ', name, s]);
     }
   }
+  scanAgy({ dry, plan, running, used });
   if (spawned || renamed || !WATCH) {
     for (const [tag, name, s] of plan) log(`${tag} ${name.padEnd(36)} ${s}`);
     log(`--- spawned=${spawned} renamed=${renamed} retired=${retired} skippedRunning=${skipped}${WATCH ? ' [watch]' : ''}`);
   }
-  cleanGhosts();
+  cleanGhosts(running.nodes);
   return { spawned, renamed, skipped };
 }
 
+// agy（Antigravity）会话桥扫描：最近活跃的 AGY_MAX 个会话各挂一只桥。
+// 会话 .db 的 mtime 就是活跃度（agy 每写一步都落盘）；hub json 重启变化由 lib/agy.js 每次调用时重新读取。
+function scanAgy({ dry, plan, running, used }) {
+  const convDir = path.join(os.homedir(), '.gemini', 'antigravity', 'conversations');
+  let agyLib = null;
+  try { agyLib = require('../../lib/agy'); } catch (_) {}
+  const agyName = (convId) => {
+    const short = convId.slice(0, 5);
+    let t = '';
+    try { t = agyLib ? agyLib.convTitleOf(convId) : ''; } catch (_) {}
+    const clean = (String(t).replace(/[\r\n\t"'`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '未命名').replace(/[（）()]/g, '[]').slice(0, 24);
+    return `agy-${short}（${clean}）`;
+  };
+  let convs = [];
+  try {
+    convs = fs.readdirSync(convDir)
+      .filter(f => f.endsWith('.db'))
+      .map(f => { try { const st = fs.statSync(path.join(convDir, f)); return { id: f.slice(0, -3), mtimeMs: st.mtimeMs }; } catch (_) { return null; } })
+      .filter(Boolean)
+      .filter(c => Date.now() - c.mtimeMs <= ACTIVE_MS)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, AGY_MAX);
+  } catch (_) {}
+  const fresh = new Set(convs.map(c => c.id));
+  let agySpawned = 0, agyRetired = 0;
+  for (const [id, pid] of running.agy) {
+    if (fresh.has(id)) continue;
+    if (!dry) { try { process.kill(pid); agyRetired++; } catch (_) {} }
+    log('AGY-RETIRE agy-' + id.slice(0, 5) + ' ' + id);
+  }
+  for (const c of convs) {
+    let name = agyName(c.id);
+    if (used.has(name)) name += '-' + c.id.slice(-4);
+    used.add(name);
+    const runningPid = running.agy.get(c.id);
+    if (runningPid) {
+      // 标题变了 → 改名（杀旧桥用新名重拉，管道随名换）。dry 只出计划。
+      const live = liveBridgeName('agy:' + c.id, runningPid);
+      if (live && live !== name) {
+        if (dry) { plan.push(['AGY-RENAME', `${live} → ${name}`, c.id]); continue; }
+        try { process.kill(runningPid); agyRetired++; } catch (e) { log('agy rename kill FAILED: ' + String(e && e.message || e).slice(0, 120)); continue; }
+      } else continue;
+    }
+    if (dry) { plan.push(['AGY-DRY', name, c.id]); continue; }
+    const q = (v) => "'" + String(v).replace(/'/g, "''") + "'";
+    const argList = [path.join(HERE, '..', 'agy', 'agy-bridge.js'), '--conversation', c.id].map(q).join(',');
+    try {
+      execSync(
+        'powershell -NoProfile -Command "' + agyReplyWatchEnv() + '$env:BRIDGE_NAME=' + q(name) + '; $env:AGY_CONV_ID=' + q(c.id) + '; Start-Process -WindowStyle Hidden -FilePath ' + q(NODE) + ' -ArgumentList @(' + argList + ')"',
+        { timeout: 15000, windowsHide: true }
+      );
+    } catch (e) {
+      log('agy spawn FAILED ' + name + ': ' + String(e && e.message || e).slice(0, 120));
+      continue;
+    }
+    agySpawned++;
+    plan.push(['AGY-NEW ', name, c.id]);
+  }
+  if (agySpawned || agyRetired) log(`--- agy spawned=${agySpawned} retired=${agyRetired}`);
+}
+
+// agy reply forwarding: off by default (agy answers via cc_send). Set env
+// AGY_REPLY_WATCH=1 on the supervisor (or its launcher) to opt in; it is passed
+// through to each agy-bridge spawn as the same env var.
+function agyReplyWatchEnv() {
+  return process.env.AGY_REPLY_WATCH === '1' ? '$env:AGY_REPLY_WATCH=' + "'1'; " : '';
+}
+
 const WATCH = process.argv.includes('--watch');
+const lockFile = path.join(os.homedir(), '.cc-bridge', 'supervisor.lock');
+if (process.argv.includes('--stop')) {
+  // 停 supervisor（不动 daemon）：供 --restart / 手工停服用。
+  let stopped = 0;
+  try {
+    const old = parseInt(fs.readFileSync(lockFile, 'utf8').trim(), 10);
+    if (Number.isFinite(old) && pidAlive(old)) { process.kill(old); stopped = old; }
+  } catch (_) {}
+  try { fs.unlinkSync(lockFile); } catch (_) {}
+  console.log('supervisor stopped pid=' + stopped);
+  process.exit(0);
+}
+if (process.argv.includes('--restart')) {
+  // 杀旧 supervisor + 全部在桥 daemon（dsh-*/agy-*），然后按新代码全量重拉。
+  // 本命令只负责杀；重拉由随后的 --watch 启动完成（见 bin/cc-bridge.js restart）。
+  let killedDaemons = 0;
+  try {
+    const old = parseInt(fs.readFileSync(lockFile, 'utf8').trim(), 10);
+    if (Number.isFinite(old) && pidAlive(old)) process.kill(old);
+  } catch (_) {}
+  try { fs.unlinkSync(lockFile); } catch (_) {}
+  const r = runningBridges();
+  for (const pid of [...r.dsh.values(), ...r.agy.values()]) { try { process.kill(pid); killedDaemons++; } catch (_) {} }
+  console.log(`supervisor stopped, daemons killed=${killedDaemons}`);
+  process.exit(0);
+}
 if (WATCH) {
   // 单实例锁：多入口（Run键/WMI/手工）同时拉起时只留一个
-  const lockFile = path.join(os.homedir(), '.cc-bridge', 'supervisor.lock');
   try {
     const old = parseInt(fs.readFileSync(lockFile, 'utf8').trim(), 10);
     if (Number.isFinite(old) && pidAlive(old)) {
-      const out = execSync(`powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=${old}').CommandLine"`, { encoding: 'utf8' }).trim();
+      const out = execSync(`powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=${old}').CommandLine"`, { encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
       if (out.includes('register-all')) { console.log('supervisor already running pid=' + old + ', exit'); process.exit(0); }
     }
   } catch (_) {}
@@ -227,7 +351,7 @@ if (WATCH) {
   log(`supervisor up: pid=${process.pid} interval=30s`);
   process.on('uncaughtException', (e) => log(`uncaught(kept alive): ${String(e && e.stack || e).slice(0, 300)}`));
   let ticks = 0;
-  const tick = () => { try { scan(); } catch (e) { log(`tick error(kept alive): ${String(e && e.message || e).slice(0, 160)}`); } if (++ticks % 20 === 0) log(`heartbeat: ${new Date().toISOString()} daemons=${runningBridges().size}`); };
+  const tick = () => { try { scan(); } catch (e) { log(`tick error(kept alive): ${String(e && e.message || e).slice(0, 160)}`); } if (++ticks % 20 === 0) { const r = runningBridges(); log(`heartbeat: ${new Date().toISOString()} daemons=${r.dsh.size + r.agy.size}`); } };
   tick();
   setInterval(tick, 30_000);
 } else {

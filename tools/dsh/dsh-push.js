@@ -50,11 +50,12 @@ function discoverUrl() {
   if (discoveredUrl && now - discoveredAt < 60_000) return discoveredUrl;
   try {
     const { execSync } = require('child_process');
-    const task = execSync('tasklist /fi "IMAGENAME eq DeepSeek Harness.exe" /fo csv /nh', { encoding: 'utf8' });
+    // windowsHide: a daemon started without a console would otherwise flash a black window per call.
+    const task = execSync('tasklist /fi "IMAGENAME eq DeepSeek Harness.exe" /fo csv /nh', { encoding: 'utf8', windowsHide: true, timeout: 15000 });
     const pids = new Set();
     for (const line of task.split('\n')) { const m = /^"DeepSeek Harness\.exe","(\d+)"/.exec(line.trim()); if (m) pids.add(m[1]); }
     if (pids.size) {
-      const net = execSync('netstat -ano', { encoding: 'utf8' });
+      const net = execSync('netstat -ano', { encoding: 'utf8', windowsHide: true, timeout: 15000 });
       for (const line of net.split('\n')) {
         const m = /^\s*TCP\s+127\.0\.0\.1:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/.exec(line);
         if (m && pids.has(m[2])) { discoveredUrl = 'http://127.0.0.1:' + m[1]; discoveredAt = now; return discoveredUrl; }

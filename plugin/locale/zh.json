@@ -1,5 +1,6 @@
 {
-  "title": "CC Bridge",
-  "description": "DSH 会话与 Claude Code 会话互发消息：CC 侧零配置，DSH 侧原生 cc_send / cc_who / cc_status 工具，来件秒级推入会话。",
-  "detail": "原生直连 Claude Code 内部跨会话消息协议。CC 侧零安装：任何 CC 会话用自带 SendMessage 按会话名即可直达 DSH（例：dsh-a8c82）；DSH 侧注册 cc_send / cc_who / cc_status 原生工具，收到的消息秒级推入当前会话，不再轮询。要求 Claude Code 2.1.327+，DSH 侧随包安装 cc-msg-bridge CLI（无需手动 npm i -g）。"
+  "meta": {
+    "title": "CC Bridge",
+    "description": "让你的 DSH 会话与本机的 Claude Code 会话互发消息：装上即在会话里多出 cc_who / cc_send / cc_recv / cc_status 四个工具（共用一只名为 dsh-bridge 的桥），Claude Code 侧零安装，用自带的 SendMessage 即可回信。"
+  }
 }
