@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "CC Bridge",
-    "description": "让你的 DSH 会话与本机的 Claude Code 会话互发消息：装上即在会话里多出 cc_who / cc_send / cc_recv / cc_status 四个工具（共用一只名为 dsh-bridge 的桥），Claude Code 侧零安装，用自带的 SendMessage 即可回信。"
+    "description": "DSH、Claude Code、Antigravity 三方会话在本机互发消息的通信桥，走各自原生的消息机制——Claude Code 用自带的 SendMessage 收发，Antigravity 走官方 agentapi。装上即在你的 DSH 会话里多出 cc_who / cc_send / cc_recv / cc_status：直接给本机任意 Claude Code 会话发消息并收回复，CC 侧零安装；Antigravity 会话由 cc-bridge 的 agy 桥接入。"
   }
 }

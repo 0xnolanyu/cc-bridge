@@ -1,8 +1,8 @@
-# CC Bridge — 让 DSH 会话与 Claude Code 会话互发消息
+# CC Bridge — DSH、Claude Code、Antigravity 之间的本机通信桥
 
-**English:** This DSH bundle adds four tools to your session — `cc_who`, `cc_send`, `cc_recv`, `cc_status` — backed by one shared bridge named `dsh-bridge`. `cc_send` injects a message into any live Claude Code session on this machine (idle sessions are woken); replies sent back with Claude Code's built-in `SendMessage` arrive in the bridge inbox and are read with `cc_recv`. Nothing to install on either side: no global CLI and no Node on `PATH` (the bridge ships as this package's dependency and runs on DSH's own runtime), and Claude Code ≥ 2.1.327 needs no setup.
+**English:** A messaging bridge between DSH, Claude Code and Antigravity sessions on one machine, built on each agent's native messaging — Claude Code sends and receives with its own `SendMessage`, Antigravity through its official `agentapi`. This DSH bundle is the bridge's DSH side: it adds four tools to your session — `cc_who`, `cc_send`, `cc_recv`, `cc_status` — backed by one shared bridge named `dsh-bridge`. `cc_send` injects a message into any live Claude Code session on this machine (idle sessions are woken); replies sent back with Claude Code's built-in `SendMessage` arrive in the bridge inbox and are read with `cc_recv`. Nothing to install on either side: no global CLI and no Node on `PATH` (the bridge ships as this package's dependency and runs on DSH's own runtime), and Claude Code ≥ 2.1.327 needs no setup.
 
-这是一个纯配置 bundle：不含自己的运行代码，只把 [cc-msg-bridge](https://github.com/0xnolanyu/cc-bridge) 的 stdio MCP 服务接进 DSH。
+三方会话在本机互发消息，走各自原生的消息机制——Claude Code 用自带的 `SendMessage` 收发，Antigravity 走官方 `agentapi`。本插件是通信桥的 DSH 侧入口：一个纯配置 bundle，不含自己的运行代码，只把 [cc-msg-bridge](https://github.com/0xnolanyu/cc-bridge) 的 stdio MCP 服务接进 DSH。装上它即可直接联系本机任意 Claude Code 会话；Antigravity 会话由 cc-bridge 的 agy 桥接入（见下文）。
 
 ## 安装（只有这一步）
 
@@ -33,6 +33,10 @@ plugin_manager install_bundle cc-bridge-plugin
 
 - 免权限提示（bypass 模式）的 Claude Code 会话默认扣留外部消息。要投进这类会话，需在其 `~/.claude/settings.json` 加 `"crossSessionInbound": "accept"`。
 - 发给 Claude Code 的内容就是消息正文本身，不附带本机会话历史；关闭本 bundle 后 DSH 会话不再能收发，Claude Code 侧不受影响。
+
+## Antigravity 会话
+
+Antigravity 走它官方的本地 `agentapi` 接口，同样不装插件、不做 UI 自动化。要让某个 Antigravity 会话出现在 `cc_who` 里并能收发，需要为它起一只 agy 桥——这是 cc-bridge CLI 的功能（`cc-bridge agy-bridge`，或由 `cc-bridge bridges start` 的 supervisor 自动给最近活跃的会话上桥），不在本 bundle 范围内，做法见[仓库 README](https://github.com/0xnolanyu/cc-bridge#readme)。
 
 ## 地址规则
 

@@ -1,6 +1,6 @@
 {
   "name": "cc-bridge-plugin",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -23,7 +23,7 @@
       "patch": "./cordis.patch.yml"
     }
   },
-  "description": "Message Claude Code sessions from your DSH session and read their replies (cc_who / cc_send / cc_recv / cc_status tools); Claude Code needs zero setup. / 让 DSH 会话与 Claude Code 会话互发消息：会话内多出 cc_who / cc_send / cc_recv / cc_status 四个工具，CC 侧零安装。",
+  "description": "DSH ↔ Claude Code ↔ Antigravity: a messaging bridge between agent sessions on one machine, over each agent's native messaging (Claude Code SendMessage, Antigravity agentapi). Adds cc_who / cc_send / cc_recv / cc_status to your DSH session. / DSH ↔ Claude Code ↔ Antigravity 本机通信桥：走各自原生的消息机制（Claude Code 的 SendMessage、Antigravity 的 agentapi），装上即在 DSH 会话里多出 cc_who / cc_send / cc_recv / cc_status。",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/0xnolanyu/cc-bridge.git",

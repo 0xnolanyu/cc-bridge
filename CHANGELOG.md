@@ -4,6 +4,11 @@
 All notable changes to this project are documented in this file.
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.3.2] - 2026-12-27 (plugin only — cc-msg-bridge stays 0.3.1)
+
+### Changed
+- **The plugin description says what the bridge is.** The DSH plugin list and detail page described the bundle as "DSH ↔ Claude Code" only. They now position it as the DSH side of the DSH ↔ Claude Code ↔ Antigravity messaging bridge, built on each agent's native messaging (Claude Code `SendMessage`, Antigravity `agentapi`), and state plainly that Antigravity conversations join through cc-bridge's agy bridge. `plugin/README.md` title, intro and a new "Antigravity 会话" section are aligned with it. No code change.
+
 ## [0.3.1] - 2026-12-27
 
 ### Fixed

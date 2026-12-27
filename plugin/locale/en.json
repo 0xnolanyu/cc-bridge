@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "CC Bridge",
-    "description": "Message Claude Code sessions from your DSH session and read their replies: adds cc_who / cc_send / cc_recv / cc_status tools on one shared bridge (dsh-bridge). Zero setup on the Claude Code side — its built-in SendMessage delivers into a session and replies come back to the bridge."
+    "description": "A messaging bridge between DSH, Claude Code and Antigravity sessions on one machine, built on each agent's native messaging: Claude Code sends and receives with its own SendMessage, Antigravity through its official agentapi. Adds cc_who / cc_send / cc_recv / cc_status to your DSH session: message any live Claude Code session and read the replies (zero setup on the Claude Code side); Antigravity conversations join through cc-bridge's agy bridge."
   }
 }
