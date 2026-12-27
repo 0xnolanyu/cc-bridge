@@ -23,13 +23,17 @@ Claude Code 会话 ──────(SendMessage)─────┘        每�
 
 ## 安装
 
-```bash
-# 1. CLI
-npm i -g cc-msg-bridge
+**DSH 用户只有一步，什么都不用全局安装。** npm 上的插件 bundle 自带桥（作为依赖），由 DSH 自己的运行时拉起——不用 `npm i -g`，PATH 上也不需要有 Node。在任意 DSH 会话里让它装上（或在插件页安装）：
 
-# 2. DSH 插件 bundle（plugin/ 目录）——一只名为 dsh-bridge 的 MCP 桥：
-#    在 DSH 会话里：plugin_manager install_bundle → path/to/cc-bridge/plugin
-#    工具以 mcp__cc-bridge__cc_who / cc_send / cc_recv / cc_status 出现
+```bash
+plugin_manager install_bundle cc-bridge-plugin
+# 工具以 mcp__cc-bridge__cc_who / cc_send / cc_recv / cc_status 出现
+```
+
+**不依赖 DSH 使用时**（CLI、接入 Antigravity、别的 MCP 宿主）才需要全局装一次：
+
+```bash
+npm i -g cc-msg-bridge
 ```
 
 只装插件 bundle 时，DSH 会话通过**一只**共享桥（`dsh-bridge`）获得这四个 MCP 工具，回信要用 `cc_recv` 取。每会话一只常驻桥、来信秒级推入会话、原生 `cc_send` / `cc_who` / `cc_status` 工具——这套在 [`tools/dsh/`](tools/dsh/) + [`native/`](native/)，见下文「DSH 侧集成」。

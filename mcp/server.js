@@ -13,6 +13,7 @@
 // `require.main === module` makes the direct launch self-starting.
 const readline = require('readline');
 const { Peer } = require('../lib/peer');
+const VERSION = require('../package.json').version;
 
 module.exports = function startMcp() {
   const peer = new Peer();
@@ -66,7 +67,7 @@ module.exports = function startMcp() {
     try { req = JSON.parse(line); } catch (_) { return; }
     const { id, method, params } = req;
     if (method === 'initialize') {
-      write({ jsonrpc: '2.0', id, result: { protocolVersion: params && params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'cc-bridge', version: '0.1.0' } } });
+      write({ jsonrpc: '2.0', id, result: { protocolVersion: params && params.protocolVersion || PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: 'cc-bridge', version: VERSION } } });
     } else if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
       /* ignore */
     } else if (method === 'ping') {

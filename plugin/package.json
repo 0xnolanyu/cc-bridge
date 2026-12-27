@@ -1,6 +1,6 @@
 {
   "name": "cc-bridge-plugin",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -16,7 +16,7 @@
     "icon.svg"
   ],
   "dependencies": {
-    "cc-msg-bridge": "^0.3.0"
+    "cc-msg-bridge": "^0.3.1"
   },
   "dsh": {
     "bundle": {

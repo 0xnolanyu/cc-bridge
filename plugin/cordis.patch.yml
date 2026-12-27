@@ -15,7 +15,9 @@
         # DSH's own executable (the Electron binary with ELECTRON_RUN_AS_NODE=1, or plain node).
         command: !!js process.execPath
         # [server.js, 'mcp']: the installed cc-msg-bridge dependency, else ../mcp/server.js in a checkout.
-        args: !!js "(() => { const p = process.getBuiltinModule('node:path'); try { return [process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('cc-msg-bridge/mcp/server.js'), 'mcp']; } catch { const u = String(baseUrl.href || baseUrl); const d = u.startsWith('file:') ? p.dirname(process.getBuiltinModule('node:url').fileURLToPath(u)) : p.dirname(u); return [p.join(d, '..', 'mcp', 'server.js'), 'mcp']; } })()"
+        # baseUrl is the URL of this bundle's directory - a junction into the checkout for link:/path
+        # installs - so follow it to the real package directory before resolving, from either layout.
+        args: !!js "(() => { const p = process.getBuiltinModule('node:path'), fs = process.getBuiltinModule('node:fs'), m = process.getBuiltinModule('node:module'); const locate = (dir) => { try { return [m.createRequire(p.join(dir, 'package.json')).resolve('cc-msg-bridge/mcp/server.js'), 'mcp']; } catch (_) { return [p.join(dir, '..', 'mcp', 'server.js'), 'mcp']; } }; let at = typeof baseUrl === 'undefined' ? '' : String((baseUrl && baseUrl.href) || baseUrl); if (at.startsWith('file:')) at = process.getBuiltinModule('node:url').fileURLToPath(at); try { at = fs.realpathSync(at); } catch (_) {} if (!fs.existsSync(at) || !fs.statSync(at).isDirectory()) at = p.dirname(at); return locate(at); })()"
         env:
           ELECTRON_RUN_AS_NODE: '1'
           CC_BRIDGE_NAME: dsh-bridge

@@ -1,8 +1,20 @@
 # CC Bridge — 让 DSH 会话与 Claude Code 会话互发消息
 
-**English:** This DSH bundle adds four tools to your session — `cc_who`, `cc_send`, `cc_recv`, `cc_status` — backed by one shared bridge named `dsh-bridge`. `cc_send` injects a message into any live Claude Code session on this machine (idle sessions are woken); replies sent back with Claude Code's built-in `SendMessage` arrive in the bridge inbox and are read with `cc_recv`. Claude Code needs no install or setup. Requires the `cc-bridge` CLI on `PATH` (`npm i -g cc-msg-bridge`) and Claude Code ≥ 2.1.327.
+**English:** This DSH bundle adds four tools to your session — `cc_who`, `cc_send`, `cc_recv`, `cc_status` — backed by one shared bridge named `dsh-bridge`. `cc_send` injects a message into any live Claude Code session on this machine (idle sessions are woken); replies sent back with Claude Code's built-in `SendMessage` arrive in the bridge inbox and are read with `cc_recv`. Nothing to install on either side: no global CLI and no Node on `PATH` (the bridge ships as this package's dependency and runs on DSH's own runtime), and Claude Code ≥ 2.1.327 needs no setup.
 
 这是一个纯配置 bundle：不含自己的运行代码，只把 [cc-msg-bridge](https://github.com/0xnolanyu/cc-bridge) 的 stdio MCP 服务接进 DSH。
+
+## 安装（只有这一步）
+
+在任意 DSH 会话里说一句「安装 cc-bridge-plugin 插件」，或让它直接执行：
+
+```
+plugin_manager install_bundle cc-bridge-plugin
+```
+
+也可以在 DSH 的插件市场页面点「安装」。装完后会话里多出 `mcp__cc-bridge__cc_who` / `cc_send` / `cc_recv` / `cc_status` 四个工具；插件页若提示需要重启，重启一次即可。
+
+**不需要** `npm i -g cc-msg-bridge`，**不需要** PATH 上有 `cc-bridge` 命令或 Node：`cc-msg-bridge` 是本包的依赖，随插件一起装进 DSH 的 profile，由 DSH 自己的运行时拉起。
 
 ## 装上后会话里多出什么
 
@@ -11,6 +23,7 @@
 | `cc_who` | 列出本机所有在线 peer：Claude Code 会话、DSH 会话、Antigravity 会话（名字、状态、pid、版本、底层会话 id） |
 | `cc_send` | 把消息直接注入某个 peer 的对话；对方空闲时自动唤醒。请传 `as`（你在 `cc_who` 里的桥名，默认 `dsh-bridge`），回信才能到达 |
 | `cc_recv` | 长阻塞收件（默认等 55 秒，最长 120 秒）：Claude Code 用 `SendMessage` 回给 `dsh-bridge` 的消息在这里取；已有排队消息时立即返回 |
+| `cc_status` | 桥的健康状态：注册、管道、名字、最近的收件事件 |
 
 一次完整往返：`cc_who` 找到目标的名字 → `cc_send(to=<名字>, text=<内容>, as="dsh-bridge")` → 对方处理并回信 → `cc_recv` 取回信。
 
@@ -28,7 +41,12 @@
 ## 要求
 
 - Claude Code ≥ 2.1.327（v2 协议；已在 2.1.329 – 2.1.358 上验证）；Windows（命名管道）。
-- `cc-bridge` 命令需在 `PATH` 上：`npm i -g cc-msg-bridge`。DSH 直接按命令名启动该 MCP 服务，本 bundle 不替你安装全局命令。
+- 仅此而已：没有全局命令，没有 PATH 要求。
+
+## 排障
+
+- **工具在，调用却报 `server is disconnected`**：多半是本机已经有一只叫 `dsh-bridge` 的桥在跑（例如装了本仓库的每会话守护桥方案，或 Antigravity 那侧的 cc-bridge MCP 实例）——同名收件箱管道只能有一只。这种机器上你其实已经有原生的 `cc_who` / `cc_send` / `cc_status`，不必再装本 bundle；确实要装，就在 DSH 配置里把 `cc-bridge-mcp` 这一行的 `env.CC_BRIDGE_NAME` 换成一个没被占用的名字，Claude Code 侧按新名字回信。
+- **装完没看到工具**：到插件页确认 CC Bridge 已启用；按页面提示重启（若有）。
 
 ## 不包含
 

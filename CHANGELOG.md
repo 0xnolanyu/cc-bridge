@@ -4,6 +4,15 @@
 All notable changes to this project are documented in this file.
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.3.1] - 2026-12-27
+
+### Fixed
+- **The DSH plugin finds its server when installed from a local path or `link:`** (`plugin/cordis.patch.yml`). DSH hands the `!!js` lines the *directory* URL of the bundle; for a `link:` / junction install that is a path inside the profile where the dependency is not reachable, and the old fallback then dropped one directory level too many and pointed at a `mcp\server.js` that does not exist, so the row stayed `server is disconnected`. The locator now follows the real path (junction or symlink → the actual package directory), accepts a directory or a file as its anchor, and tries the installed dependency first, then `../mcp/server.js` in a checkout. Registry installs were not affected (DSH profiles are `nodeLinker: hoisted`; re-verified in a clean room).
+- The stdio server reports its real package version in `initialize.serverInfo` (it used to hard-code `0.1.0`).
+
+### Changed
+- **Install docs match the code — no global install any more.** `README.md`, `README.zh-CN.md` and `plugin/README.md` still told users to run `npm i -g cc-msg-bridge` and to install the bundle from a local path. Since 0.3.0 the only step is `plugin_manager install_bundle cc-bridge-plugin` (or the plugin page); the CLI is needed only without DSH. Added a troubleshooting note for `inbox pipe … is already in use`: another bridge named `dsh-bridge` is running on that machine (the per-session daemon setup, or an Antigravity-side cc-bridge MCP instance) — such machines already have the native tools, or give the row another `CC_BRIDGE_NAME`.
+
 ## [0.3.0] - 2026-12-27
 
 ### Fixed

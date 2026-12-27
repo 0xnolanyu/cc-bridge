@@ -23,13 +23,17 @@ Address peers by **name**. The 6-hex id Claude Code shows for a bridge in `ListA
 
 ## Install
 
-```bash
-# 1. CLI
-npm i -g cc-msg-bridge
+**DSH users: one step, nothing global.** The plugin bundle on npm carries the bridge as a dependency and runs it on DSH's own runtime — no `npm i -g`, no Node on `PATH`. Ask any DSH session to install it (or use the plugin page):
 
-# 2. DSH plugin bundle (the plugin/ directory) — one MCP bridge named dsh-bridge:
-#    in a DSH session: plugin_manager install_bundle → path/to/cc-bridge/plugin
-#    tools appear as mcp__cc-bridge__cc_who / cc_send / cc_recv / cc_status
+```bash
+plugin_manager install_bundle cc-bridge-plugin
+# tools appear as mcp__cc-bridge__cc_who / cc_send / cc_recv / cc_status
+```
+
+**Using it without DSH** (the CLI, Antigravity wiring, another MCP host) is the only case for a global install:
+
+```bash
+npm i -g cc-msg-bridge
 ```
 
 The plugin bundle alone gives a DSH session the four MCP tools through **one** shared bridge (`dsh-bridge`); replies must be fetched with `cc_recv`. The per-session setup — a resident bridge for every DSH session, replies pushed into the conversation within seconds, native `cc_send` / `cc_who` / `cc_status` tools — is in [`tools/dsh/`](tools/dsh/) + [`native/`](native/), see "DSH integration" below.
