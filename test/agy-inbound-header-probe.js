@@ -66,8 +66,17 @@ try {
 
   // 7. the daemon forwards through the formatter (guards against reverting to the raw text)
   const src = fs.readFileSync(path.join(__dirname, '..', 'tools', 'agy', 'agy-bridge.js'), 'utf8');
-  check(/const body = agy\.formatPeerMessage\(m\);\s*\n\s*await agy\.agySendMessage\(CONV, body, \{ asUser: AS_USER \}\);/.test(src)
-    && !/agySendMessage\(CONV, text,/.test(src), 'agy-bridge.js forwards agy.formatPeerMessage(m), not the raw text');
+  check(/const body = agy\.formatPeerMessage\(m, Date\.now\(\), \{ self: NAME \}\);\s*\n\s*await agy\.agySendMessage\(CONV, body, \{ asUser: AS_USER \}\);/.test(src)
+    && !/agySendMessage\(CONV, text,/.test(src), 'agy-bridge.js forwards agy.formatPeerMessage(m, Date.now(), { self: NAME }), not the raw text');
+
+  // 8. the reply hint names this conversation's own bridge: Antigravity's cc-bridge MCP server is
+  //    shared by every conversation, so without as= a reply could not be attributed to its sender
+  const SELF = 'agy-7eee3（cc-bridge-e2e）';
+  const hinted = agy.formatPeerMessage({ from: 'uds:' + PIPE, fromName: NAME, msgId: MSGID, text: 'q', at: AT }, undefined, { self: SELF });
+  check(head(hinted).includes(`回信: cc_send to="${NAME}" as="${SELF}"`), 'reply hint carries as=<own bridge name>: ' + head(hinted));
+  check(!head(verified).includes(' as='), 'no as= segment when the caller passes no self name');
+  const badSelf = agy.formatPeerMessage({ from: 'uds:' + PIPE, fromName: NAME, text: 'q', at: AT }, undefined, { self: 'a"b\r\nx' });
+  check(head(badSelf).includes('as="a”b x"') && badSelf.split('\n').length === 2, 'a self name with quotes or line breaks stays inside the one header line');
 } catch (e) {
   check(false, 'probe threw: ' + (e && e.stack || e));
 } finally {

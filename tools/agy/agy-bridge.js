@@ -4,7 +4,9 @@
  *   inbound : peer message -> agentapi send-message <conversation>
  *             (lands in the agy conversation as "Message from System"; its first line is the
  *              cc-bridge header with the sender taken from the wire frame - lib/agy.js
- *              formatPeerMessage - because agentapi carries plain text and no sender metadata)
+ *              formatPeerMessage - because agentapi carries plain text and no sender metadata;
+ *              its reply hint carries as="<this bridge's name>", so a reply sent through
+ *              Antigravity's shared cc-bridge MCP server is attributed to this conversation)
  *   reply   : OPT-IN (--reply-watch). Poll the conversation sqlite (steps,
  *             step_type=15) and forward new agent text to the sender's inbox.
  *             Off by default: agy answers explicitly via its cc_send MCP tool,
@@ -123,7 +125,7 @@ async function main() {
       if (!text) continue;
       try {
         const before = await agy.maxStepIdx(CONV);
-        const body = agy.formatPeerMessage(m);
+        const body = agy.formatPeerMessage(m, Date.now(), { self: NAME });
         await agy.agySendMessage(CONV, body, { asUser: AS_USER });
         if (WATCH) {
           pending.push({ from, fromName, at: Date.now() });

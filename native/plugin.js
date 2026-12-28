@@ -15,8 +15,9 @@ function shortOf(sessionId) {
 }
 
 // Find this session's resident bridge peer. Order: (1) daemon-written session
-// map ~/.cc-bridge/sessions/<sessionId>.json (covers pinned names like
-// dsh-architect), (2) registry name-prefix match on the short id.
+// map ~/.cc-bridge/sessions/<sessionId>.json (always right, also for a name
+// that differs from the generated dsh-<id5>（…）), (2) registry name-prefix
+// match on the short id.
 function bridgeFor(sessionId) {
   const short = shortOf(sessionId);
   if (!short) return null;

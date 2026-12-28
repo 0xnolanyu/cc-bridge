@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 ## [0.3.2] - 2026-12-28
 
+### Added (cc-msg-bridge 0.3.2)
+- **agy replies name the conversation they come from.** Antigravity runs one shared cc-bridge MCP server for all its conversations (`lib/agents.js`: `CC_BRIDGE_NAME=agy-mcp`), so a reply sent from any conversation arrived as `agy-mcp` and the recipient could not tell which conversation had answered. Two layers:
+  - the header above every forwarded message ends its reply hint with `as="<this conversation's own bridge name>"` (`lib/agy.js: formatPeerMessage(…, { self })`), so the agent passes its identity explicitly;
+  - when `cc_send` arrives without `as` from that shared server, the server finds the caller itself: the language server persists the `call_mcp_tool` step (`step_type 15`, payload carrying `"ServerName":"cc-bridge","ToolName":"cc_send"`) before the tool runs and appends the result step afterwards, so a call step with no result step above it is the call in flight (`lib/agy.js: findPendingCaller`, reader mode `pendingCall`). The send is attributed to that conversation's live bridge and the result reports `asDetected: true`.
+  An `as` that names no live bridge no longer fails the send: it goes out under the server's own name and the result reports `asFallback`. Probe: `test/agy-caller-probe.js`.
+- **Alias bridges — a fixed second address for a session, without a fixed name.** A session's bridge name is now always generated (`dsh-<id5>（<title>）`) and follows its title like every other bridge; the hard-coded pin that made one session `dsh-architect` is gone from the code. A name other sessions already know lives on as an alias: `~/.cc-bridge/aliases.json` = `{ "session-<id>": "dsh-architect" }` (machine-local, not in the repo). The supervisor keeps one extra daemon per alias, registered under the alias name and bound to the same session — a message to the old address is injected into the conversation with a `经别名 dsh-architect` note — and retires aliases together with the session. `cc_who` shows both rows with the same `session=`, so an alias is never mistaken for a second session. Daemon flag `--alias`; bookkeeping in `~/.cc-bridge/aliases/`.
+
 ### Fixed (cc-msg-bridge 0.3.2)
 - **Antigravity conversations now see who a message is from.** agentapi `send-message` carries plain text only — on the agent side a forwarded peer message read `sender=system` with no session and no name, so it arrived as an anonymous "Message from System" and the agent could only guess the sender from how the body happened to be signed. The agy bridge now puts one header line above every forwarded message (`lib/agy.js: formatPeerMessage`):
   `📡 cc-bridge 转发 | 发件人: <name> | 回信: cc_send to="<name>" | 身份: 注册表已核对 | msg: <id8> | YYYY-MM-DD HH:mm`
@@ -45,7 +52,7 @@ All notable changes to this project are documented in this file.
 
 ## [0.2.5] - 2026-11-30
 ### Added
-- Bridge supervisor (register-all.js): archived sessions are now excluded absolutely — reads the DSH WorkspaceRegistry archive set (`~/.dsh/storages/workspace.json` → `global.archivedSessionIds`) and retires any running bridge for an archived session; the pinned `dsh-architect` channel is exempt.
+- Bridge supervisor (register-all.js): archived sessions are now excluded absolutely — reads the DSH WorkspaceRegistry archive set (`~/.dsh/storages/workspace.json` → `global.archivedSessionIds`) and retires any running bridge for an archived session; the then-pinned `dsh-architect` channel was exempt (the pin itself is gone — see *Alias bridges* above).
 - Bridge supervisor: 7-day activity gate — a session stays bridged only while its event-stream file (`session.v4.jsonl.zstd`) mtime is within 7 days; stale bridges are auto-retired, and a session comes back automatically the next scan tick (~30s) after it receives a new message (mtime refresh).
 
 ## [0.2.4] - 2026-11-21

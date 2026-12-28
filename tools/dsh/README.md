@@ -15,9 +15,11 @@ cc-bridge 本体只解决 CC 侧（注册表 peer + wire 协议）；本目录�
     幽灵有两种：daemon 已退出的死记录；以及 daemon 退出后 **pid 被别的进程复用**的记录（只看「pid 是否存活」会把它当成活桥）——
     后者按进程创建时刻与记录里的 `startedAt` 相差超过 10 分钟来识别，守护模式连续两轮命中才删，一次性运行当轮即删。
     新会话需在近 7 天内活跃才上桥，已归档的会话自动退役。
-    固定名桥用 env `PINNED_SESSIONS="session-xxx=dsh-architect"` 指定。
+    **别名桥**（本机配置，不进仓库）：`~/.cc-bridge/aliases.json` = `{ "session-xxx": "dsh-architect" }`（值也可以是数组）。
+    别名是同一会话的第二个固定地址——会话自己的桥名照常按规则生成，另有一只 daemon 以别名注册进注册表，
+    发到旧地址的消息照常注入该会话并注明「经别名」；会话退役时别名一起退役。`cc_who` 里两行的 `session=` 相同，即指同一会话。
    单实例锁 `~/.cc-bridge/supervisor.lock`；daemon 经 PowerShell `Start-Process` 孤儿化拉起（脱离 supervisor 活树）。
-   同时扫描 agy（Antigravity）会话：最近活跃的 2 个各挂一只 `agy-<短id5>（<标题>）` 桥（见 `tools/agy/agy-bridge.js`）。发往 agy 的消息首行带来信头：`📡 cc-bridge 转发 | 发件人: <name> | 回信: cc_send to="<name>" | 身份: … | msg: <id8> | 时间`——发件人取自通信帧并对照注册表核对，agy 侧据此知道是谁发来的、该回给谁。
+    同时扫描 agy（Antigravity）会话：最近活跃的 2 个各挂一只 `agy-<短id5>（<标题>）` 桥（见 `tools/agy/agy-bridge.js`）。发往 agy 的消息首行带来信头：`📡 cc-bridge 转发 | 发件人: <name> | 回信: cc_send to="<name>" as="<该 agy 会话自己的桥名>" | 身份: … | msg: <id8> | 时间`——发件人取自通信帧并对照注册表核对，agy 侧据此知道是谁发来的、该回给谁；`as=` 让 agy 回信时带上自己会话的桥名（Antigravity 所有会话共用一个 cc-bridge MCP 实例，不带 `as` 的回信分不清来自哪个会话——MCP 服务端也会按会话库里"在途的工具调用"自动判一次）。
    agy 桥的「回复转发」默认**关闭**（agy 用自己的 `cc_send` 明确回信；转发器只能看到碎片化的步骤文本，会抢在真实回复前把半截进度当答案转出去）。
    需要时给 supervisor 设 `AGY_REPLY_WATCH=1`，它会透传给每只 agy 桥。
 

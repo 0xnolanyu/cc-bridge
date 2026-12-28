@@ -18,10 +18,15 @@ const VERSION = require('../package.json').version;
 module.exports = function startMcp() {
   const peer = new Peer();
   const PROTOCOL = '2025-06-18';
+  // Antigravity runs ONE shared cc-bridge MCP server for all its conversations (lib/agents.js:
+  // CC_BRIDGE_NAME=agy-mcp), so a cc_send without `as` has no caller identity. There, and only
+  // there, the server works the caller out itself (lib/agy.js findPendingCaller).
+  const CALLER_DETECT = process.env.CC_BRIDGE_CALLER_DETECT === 'agy' || process.env.CC_BRIDGE_NAME === 'agy-mcp';
+  const CALLER_TIMEOUT_MS = Math.max(100, Number(process.env.CC_BRIDGE_CALLER_TIMEOUT_MS) || 3000);
 
   const TOOLS = [
     { name: 'cc_who', description: 'List live peer sessions bridged on this machine: Claude Code sessions, DSH sessions and Antigravity (agy) conversations — each a resident bridge with a name. Address peers by `name` (from this list). The 6-hex short id Claude Code shows for a bridge is only an alias of its pipe and changes when the pipe changes, so never address by it. `session` is the underlying DSH session (dsh:xxxxxxxx) or agy conversation (agy:xxxxxxxx) the bridge serves, to tell same-named sessions apart.', inputSchema: { type: 'object', properties: {} } },
-    { name: 'cc_send', description: 'Send a message to a Claude Code session. The message is injected into its conversation; an idle session is woken. Use a session name from cc_who, a sessionId, or an explicit "uds:\\\\\\\\.\\\\pipe\\\\..." address. IMPORTANT: pass as=<your own bridge name> so the recipient knows which DSH session is talking — it is the "dsh·<name>" label shown in messages forwarded into your session (short id like dsh-a8c82 works); omit only if you have none.', inputSchema: { type: 'object', properties: { to: { type: 'string', description: 'peer session name | sessionId | uds:<pipe path>' }, text: { type: 'string', description: 'message body (plain text, first line should be self-contained)' }, as: { type: 'string', description: 'sender identity: your bridge name from cc_who (full "dsh-<id>（title）" or short id). Replies then reach your session.' } }, required: ['to', 'text'] } },
+    { name: 'cc_send', description: 'Send a message to a Claude Code session. The message is injected into its conversation; an idle session is woken. Use a session name from cc_who, a sessionId, or an explicit "uds:\\\\\\\\.\\\\pipe\\\\..." address. IMPORTANT: pass as=<your own bridge name> so the recipient knows which session is talking — it is the "dsh·<name>" / "cc·<name>" label shown in messages forwarded into the recipient\'s session (short id like dsh-a8c82 works); omit only if you have none.', inputSchema: { type: 'object', properties: { to: { type: 'string', description: 'peer session name | sessionId | uds:<pipe path>' }, text: { type: 'string', description: 'message body (plain text, first line should be self-contained)' }, as: { type: 'string', description: 'sender identity: your bridge name from cc_who (full "dsh-<id>（title）" or short id). Replies then reach your session.' } }, required: ['to', 'text'] } },
     { name: 'cc_recv', description: 'Block until a Claude Code session sends this bridge a message (push). Returns immediately if messages are already queued. Default timeout 55s returns an empty list.', inputSchema: { type: 'object', properties: { timeout_ms: { type: 'number', description: 'max wait, default 55000, cap 120000' } } } },
     { name: 'cc_status', description: 'Bridge health: registration, pipe, name, recent inbox events.', inputSchema: { type: 'object', properties: {} } }
   ];
@@ -46,8 +51,23 @@ module.exports = function startMcp() {
       return JSON.stringify({ peers: peer.who() }, null, 2);
     }
     if (name === 'cc_send') {
-      const r = await peer.send(args.to, String(args.text), args.as ? { as: String(args.as) } : {});
-      return JSON.stringify({ ok: true, ...r }, null, 2);
+      let as = args.as ? String(args.as) : '';
+      let detected = false;
+      if (!as && CALLER_DETECT) {
+        // one shared server serves every agy conversation: attribute the send to the one with this call in flight
+        try { const c = await require('../lib/agy').findPendingCaller({ timeoutMs: CALLER_TIMEOUT_MS }); if (c && c.name) { as = c.name; detected = true; } } catch (_) {}
+      }
+      try {
+        const r = await peer.send(args.to, String(args.text), as ? { as } : {});
+        return JSON.stringify({ ok: true, ...r, ...(detected ? { asDetected: true } : {}) }, null, 2);
+      } catch (e) {
+        // an `as` that names no live bridge must not lose the message: send under our own name and say so
+        if (as && /no registered peer matches identity/.test(String(e && e.message))) {
+          const r = await peer.send(args.to, String(args.text));
+          return JSON.stringify({ ok: true, ...r, asFallback: as }, null, 2);
+        }
+        throw e;
+      }
     }
     if (name === 'cc_recv') {
       const t = Math.max(0, Math.min(Number(args.timeout_ms) || 55000, 120000));

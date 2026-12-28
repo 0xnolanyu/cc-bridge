@@ -57,7 +57,7 @@ function log(line) {
   console.log(line);
 }
 
-// 返回 { dsh: Map<sessionId, pid>, agy: Map<convId, pid>, nodes: Map<pid, 进程创建时刻ms> }。
+// 返回 { dsh: Map<sessionId, pid>, agy: Map<convId, pid>, alias: Map<pid, sessionId>, nodes: Map<pid, 进程创建时刻ms> }。
 // 只从 PowerShell 输出里取 ASCII（pid、创建时刻、--session）：supervisor 跑在隐藏控制台里，
 // 输出编码不是 UTF-8，中文桥名经 stdout 会变成 '?'，不能拿来比对。
 // windowsHide 必须开：supervisor 若是无控制台启动（detached / cc-bridge bridges start），
@@ -69,16 +69,20 @@ function runningBridges() {
   );
   const map = new Map();
   const agy = new Map();
+  const alias = new Map();
   const nodes = new Map();
   for (const line of out.split('\n')) {
     const n = /^\s*(\d+)\s(\d{13}|0)\s/.exec(line || '');
     if (n) nodes.set(Number(n[1]), Number(n[2]));
-    const m = /^\s*(\d+)\s.*--session\s+(\S+)/.exec(line || '');
-    if (m) map.set(m[2], Number(m[1]));
     const a = /^\s*(\d+)\s.*--conversation\s+(\S+)/.exec(line || '');
-    if (a) agy.set(a[2], Number(a[1]));
+    if (a) { agy.set(a[2], Number(a[1])); continue; }
+    const m = /^\s*(\d+)\s.*--session\s+(\S+)/.exec(line || '');
+    if (!m) continue;
+    // 别名桥与主桥同一个 --session：分开记，否则后列出的那只会把另一只从改名/退役对账里挡掉
+    if (/(^|\s)--alias(\s|$)/.test(line)) alias.set(Number(m[1]), m[2]);
+    else map.set(m[2], Number(m[1]));
   }
-  return { dsh: map, agy, nodes };
+  return { dsh: map, agy, alias, nodes };
 }
 
 // 在线桥当前名字：读 daemon 自己写的会话映射文件（UTF-8 JSON），且文件里的 pid 必须就是在线进程
@@ -136,6 +140,71 @@ function cleanGhosts(nodes) {
   return removed;
 }
 
+// ── 别名桥（本机配置，不进仓库）────────────────────────────────────────────────────────
+// ~/.cc-bridge/aliases.json = { "<sessionId>": "<别名>" | ["<别名>", …] }
+// 别名 = 同一 DSH 会话的第二个固定地址（旧名 / 约定名，例如改名之前别的会话已经知道的名字）。
+// 每个别名是一只额外的 daemon（--alias），以别名注册进注册表，来信照常注入该会话。
+// 会话自己的桥名始终按规则生成（dsh-<短id5>（<标题>））；别名不豁免归档与活跃门：会话退役，别名一起退。
+const ALIAS_FILE = path.join(os.homedir(), '.cc-bridge', 'aliases.json');
+const ALIAS_DIR = path.join(os.homedir(), '.cc-bridge', 'aliases');
+const bare = (s) => String(s).replace(/^session-/, '');
+function aliasConfig() {
+  const m = new Map();
+  try {
+    const raw = JSON.parse(fs.readFileSync(ALIAS_FILE, 'utf8'));
+    for (const [sid, v] of Object.entries(raw || {})) {
+      const names = (Array.isArray(v) ? v : [v]).map(n => String(n).replace(/[\r\n]/g, '').trim()).filter(Boolean);
+      if (bare(sid) && names.length) m.set(bare(sid), names);
+    }
+  } catch (_) {}
+  return m;
+}
+// 某会话在线的别名桥：读 daemon 自己写的 ~/.cc-bridge/aliases/<id>.<hash>.json（UTF-8，别名可含中文）。
+// pid 必须是活着的 node 进程，且创建时刻与登记时刻相差 10 分钟内（防 pid 复用把死记录当活桥）。
+function liveAliases(sessionId, nodes) {
+  const out = [];
+  try {
+    for (const f of fs.readdirSync(ALIAS_DIR)) {
+      if (!f.startsWith(bare(sessionId) + '.') || !f.endsWith('.json')) continue;
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(ALIAS_DIR, f), 'utf8'));
+        if (!j || typeof j.name !== 'string' || !pidAlive(j.pid)) continue;
+        const born = nodes.get(Number(j.pid));
+        if (born === undefined || (born > 0 && Math.abs(born - Number(j.at)) > PID_REUSE_TOLERANCE_MS)) continue;
+        out.push({ name: j.name, pid: Number(j.pid) });
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return out;
+}
+function aliasPids(sessionId, running) {
+  return [...running.alias].filter(([, sid]) => sid === sessionId).map(([pid]) => pid);
+}
+// 经 powershell Start-Process 间接拉起：中间进程立即退出，daemon 成为孤儿，
+// 不再是 supervisor 的活子孙——supervisor 被整树击杀时波及不到 daemon。
+// 参数走 PS 单引号字面量数组（含空格/中文/括号都安全）。
+// 桥名 / 别名只经 env 传递：Start-Process 拼接 ArgumentList 时不给含空格元素加引号
+//（PS5.1 怪癖，嵌引号也防不住），argv 传名必被截断；env 不经命令行重组，天然安全。
+// 别名在 argv 上只留一个 ASCII 标记 `--alias 1`，让 runningBridges() 能把别名桥和主桥分开。
+// 另一模式的 env 显式清空，防 supervisor 自己的环境里恰好带着同名变量串进 daemon。
+function spawnDaemon(s, name, alias) {
+  const q = (v) => "'" + String(v).replace(/'/g, "''") + "'";
+  const argList = [path.join(HERE, 'cc-dsh-bridge-daemon.js'), '--session', s, ...(alias ? ['--alias', '1'] : [])].map(q).join(',');
+  const env = alias
+    ? "$env:BRIDGE_NAME=''; $env:BRIDGE_ALIAS=" + q(alias) + '; '
+    : "$env:BRIDGE_ALIAS=''; $env:BRIDGE_NAME=" + q(name) + '; ';
+  try {
+    execSync(
+      'powershell -NoProfile -Command "' + env + '$env:DSH_SESSION_ID=' + q(s) + '; Start-Process -WindowStyle Hidden -FilePath ' + q(NODE) + ' -ArgumentList @(' + argList + ')"',
+      { timeout: 15000, windowsHide: true }
+    );
+    return true;
+  } catch (e) {
+    log('spawn FAILED ' + (alias ? 'alias ' + alias : name) + ': ' + String(e && e.message || e).slice(0, 120));
+    return false;
+  }
+}
+
 function scan({ dry = false, only = null } = {}) {
   let rows, running;
   try {
@@ -145,53 +214,53 @@ function scan({ dry = false, only = null } = {}) {
     log(`scan aborted (transient): ${String(e && e.message || e).slice(0, 160)}`);
       return { spawned: 0, renamed: 0, skipped: 0 };
   }
-  // 固定地址桥：架构师主通道（loop-eng 已知 dsh-architect）
-  const PINNED = new Map([
-    ['session-18daa312-ca62-45b3-a687-73f5604015d5', 'dsh-architect'],
-  ]);
   const used = new Set();
   const ARCHIVED = archivedSessions();
+  const ALIASES = aliasConfig();
 
   let spawned = 0, renamed = 0, skipped = 0, retired = 0;
   const plan = [];
+  // 会话退役（归档 / 冷却）：主桥与别名桥一起下线
+  const retire = (s, name, kind) => {
+    const pids = [running.dsh.get(s), ...aliasPids(s, running)].filter(Boolean);
+    if (!pids.length) { if (dry) plan.push(['SKIP-' + kind, name, s]); return; }
+    plan.push(['RETIRE-' + kind, name, s]);
+    if (dry) return;
+    for (const pid of pids) { try { process.kill(pid); retired++; } catch (_) {} }
+  };
+  // 别名桥对账：配置里的别名各要有一只在线 daemon；配置里已经没有的别名退役
+  const syncAliases = (s) => {
+    const want = ALIASES.get(bare(s)) || [];
+    const live = liveAliases(s, running.nodes);
+    for (const j of live) {
+      if (want.includes(j.name)) continue;
+      plan.push(['ALIAS-RETIRE', j.name, s]);
+      if (!dry) { try { process.kill(j.pid); retired++; } catch (_) {} }
+    }
+    for (const alias of want) {
+      if (live.some(j => j.name === alias)) continue;
+      if (dry) { plan.push(['ALIAS-DRY ', alias, s]); continue; }
+      if (spawnDaemon(s, null, alias)) { spawned++; plan.push(['ALIAS-NEW ', alias, s]); }
+    }
+  };
   for (const [wsId, w] of Object.entries(rows)) {
     for (const s of w.sessionIds || []) {
       if (/^import-/.test(s)) continue; // import 进来的会话不上桥（外部档案，非活会话）
       if (only && s !== only && s !== 'session-' + only) continue;
-      let name;
-      if (PINNED.has(s)) name = PINNED.get(s);
-      else {
-        const t = titleOf(s, rows);
-        const short = s.replace(/^session-/, '').slice(0, 5);
-        // 只有真正的会话标题才进名字；兜底不再借用工作区名（文件夹名不是会话名）
-        const isSessionTitle = t.source !== 'workspace-fallback' && t.source !== 'none';
-        const cleanTitle = (isSessionTitle ? sanitizeName(t.title) : '未命名').replace(/[（）()]/g, '[]').slice(0, 24);
-        name = `dsh-${short}（${cleanTitle}）`;
-      }
+      const t = titleOf(s, rows);
+      const short = bare(s).slice(0, 5);
+      // 只有真正的会话标题才进名字；兜底不再借用工作区名（文件夹名不是会话名）
+      const isSessionTitle = t.source !== 'workspace-fallback' && t.source !== 'none';
+      const cleanTitle = (isSessionTitle ? sanitizeName(t.title) : '未命名').replace(/[（）()]/g, '[]').slice(0, 24);
+      let name = `dsh-${short}（${cleanTitle}）`;
       if (used.has(name)) name += '-' + s.slice(-4);
       used.add(name);
-      // 规则1（绝对）：已归档会话不上桥；在桥的立即退役。PINNED 豁免（主通道永不归档）。
-      if (!PINNED.has(s) && (ARCHIVED.has(s) || ARCHIVED.has(s.replace(/^session-/, '')))) {
-        const pid = running.dsh.get(s);
-        if (pid) {
-          plan.push(['RETIRE-ARCH', name, s]);
-          if (!dry) { try { process.kill(pid); retired++; } catch (_) {} }
-        } else if (dry) plan.push(['SKIP-ARCH', name, s]);
-        continue;
-      }
-      // 规则2：7 天活跃门。超龄不上桥、在桥的退役；发消息 mtime 刷新后下轮自动回桥。PINNED 豁免。
-      if (!PINNED.has(s)) {
-        const mtime = lastActivityOf(s);
-        const cold = mtime === null || Date.now() - mtime > ACTIVE_MS;
-        if (cold) {
-          const pid = running.dsh.get(s);
-          if (pid) {
-            plan.push(['RETIRE-COLD', name, s]);
-            if (!dry) { try { process.kill(pid); retired++; } catch (_) {} }
-          } else if (dry) plan.push(['SKIP-COLD', name, s]);
-          continue;
-        }
-      }
+      // 规则1（绝对）：已归档会话不上桥；在桥的立即退役。
+      if (ARCHIVED.has(s) || ARCHIVED.has(bare(s))) { retire(s, name, 'ARCH'); continue; }
+      // 规则2：7 天活跃门。超龄不上桥、在桥的退役；发消息 mtime 刷新后下轮自动回桥。
+      const mtime = lastActivityOf(s);
+      if (mtime === null || Date.now() - mtime > ACTIVE_MS) { retire(s, name, 'COLD'); continue; }
+      syncAliases(s);
       const pid = running.dsh.get(s);
       if (pid) {
         // 桥活着但名字过期（会话后来改了标题）→ 杀掉，下一轮按新名重拉。
@@ -213,22 +282,7 @@ function scan({ dry = false, only = null } = {}) {
         continue;
       }
       if (dry) { plan.push(['DRY ', name, s]); continue; }
-      // 经 powershell Start-Process 间接拉起：中间进程立即退出，daemon 成为孤儿，
-      // 不再是 supervisor 的活子孙——supervisor 被整树击杀时波及不到 daemon。
-      // 参数走 PS 单引号字面量数组（名字含空格/中文/括号都安全）
-      const q = (v) => "'" + String(v).replace(/'/g, "''") + "'";
-      // 桥名经 $env:BRIDGE_NAME 传递（daemon 的兜底路径）：Start-Process 拼接 ArgumentList 时
-      // 不给含空格元素加引号（PS5.1 怪癖，嵌引号也防不住），argv 传名必被截断；env 不经命令行重组，天然安全。
-      const argList = [path.join(HERE, 'cc-dsh-bridge-daemon.js'), '--session', s].map(q).join(',');
-      try {
-        execSync(
-          'powershell -NoProfile -Command "$env:BRIDGE_NAME=' + q(name) + '; $env:DSH_SESSION_ID=' + q(s) + '; Start-Process -WindowStyle Hidden -FilePath ' + q(NODE) + ' -ArgumentList @(' + argList + ')"',
-          { timeout: 15000, windowsHide: true }
-        );
-      } catch (e) {
-        log('spawn FAILED ' + name + ': ' + String(e && e.message || e).slice(0, 120));
-        continue;
-      }
+      if (!spawnDaemon(s, name)) continue;
       spawned++;
       plan.push(['NEW ', name, s]);
     }
@@ -324,7 +378,7 @@ if (process.argv.includes('--stop')) {
   process.exit(0);
 }
 if (process.argv.includes('--restart')) {
-  // 杀旧 supervisor + 全部在桥 daemon（dsh-*/agy-*），然后按新代码全量重拉。
+  // 杀旧 supervisor + 全部在桥 daemon（dsh-* 主桥/别名桥、agy-*），然后按新代码全量重拉。
   // 本命令只负责杀；重拉由随后的 --watch 启动完成（见 bin/cc-bridge.js restart）。
   let killedDaemons = 0;
   try {
@@ -333,7 +387,7 @@ if (process.argv.includes('--restart')) {
   } catch (_) {}
   try { fs.unlinkSync(lockFile); } catch (_) {}
   const r = runningBridges();
-  for (const pid of [...r.dsh.values(), ...r.agy.values()]) { try { process.kill(pid); killedDaemons++; } catch (_) {} }
+  for (const pid of [...r.dsh.values(), ...r.agy.values(), ...r.alias.keys()]) { try { process.kill(pid); killedDaemons++; } catch (_) {} }
   console.log(`supervisor stopped, daemons killed=${killedDaemons}`);
   process.exit(0);
 }
@@ -351,7 +405,7 @@ if (WATCH) {
   log(`supervisor up: pid=${process.pid} interval=30s`);
   process.on('uncaughtException', (e) => log(`uncaught(kept alive): ${String(e && e.stack || e).slice(0, 300)}`));
   let ticks = 0;
-  const tick = () => { try { scan(); } catch (e) { log(`tick error(kept alive): ${String(e && e.message || e).slice(0, 160)}`); } if (++ticks % 20 === 0) { const r = runningBridges(); log(`heartbeat: ${new Date().toISOString()} daemons=${r.dsh.size + r.agy.size}`); } };
+  const tick = () => { try { scan(); } catch (e) { log(`tick error(kept alive): ${String(e && e.message || e).slice(0, 160)}`); } if (++ticks % 20 === 0) { const r = runningBridges(); log(`heartbeat: ${new Date().toISOString()} daemons=${r.dsh.size + r.agy.size} aliases=${r.alias.size}`); } };
   tick();
   setInterval(tick, 30_000);
 } else {
