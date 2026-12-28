@@ -4,9 +4,14 @@
 All notable changes to this project are documented in this file.
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
-## [0.3.2] - 2026-12-27 (plugin only — cc-msg-bridge stays 0.3.1)
+## [0.3.2] - 2026-12-28
 
-### Changed
+### Fixed (cc-msg-bridge 0.3.2)
+- **Antigravity conversations now see who a message is from.** agentapi `send-message` carries plain text only — on the agent side a forwarded peer message read `sender=system` with no session and no name, so it arrived as an anonymous "Message from System" and the agent could only guess the sender from how the body happened to be signed. The agy bridge now puts one header line above every forwarded message (`lib/agy.js: formatPeerMessage`):
+  `📡 cc-bridge 转发 | 发件人: <name> | 回信: cc_send to="<name>" | 身份: 注册表已核对 | msg: <id8> | YYYY-MM-DD HH:mm`
+  The sender is taken from the wire frame (`from-name`, else the `from` address), never from the body. When the frame's `from` pipe matches a live registry record (`lib/registry.js: findByPipe`), the record's name wins and a differing self-declared name is quoted (`身份: 注册表更正(自报 …)`); a sender unknown to the registry (another Claude Code session, `cc_who`-less) is labelled `身份: 发件方自报`. The header stays one line whatever the name or body contains; the body follows verbatim. Verified live on 2026-12-28: the message stored in the Antigravity conversation carries the header as its first line. Probe: `test/agy-inbound-header-probe.js`.
+
+### Changed (cc-bridge-plugin 0.3.2, published 2026-12-27)
 - **The plugin description says what the bridge is.** The DSH plugin list and detail page described the bundle as "DSH ↔ Claude Code" only. They now position it as the DSH side of the DSH ↔ Claude Code ↔ Antigravity messaging bridge, built on each agent's native messaging (Claude Code `SendMessage`, Antigravity `agentapi`), and state plainly that Antigravity conversations join through cc-bridge's agy bridge. `plugin/README.md` title, intro and a new "Antigravity 会话" section are aligned with it. No code change.
 
 ## [0.3.1] - 2026-12-27

@@ -17,7 +17,7 @@ cc-bridge 本体只解决 CC 侧（注册表 peer + wire 协议）；本目录�
     新会话需在近 7 天内活跃才上桥，已归档的会话自动退役。
     固定名桥用 env `PINNED_SESSIONS="session-xxx=dsh-architect"` 指定。
    单实例锁 `~/.cc-bridge/supervisor.lock`；daemon 经 PowerShell `Start-Process` 孤儿化拉起（脱离 supervisor 活树）。
-   同时扫描 agy（Antigravity）会话：最近活跃的 2 个各挂一只 `agy-<短id5>（<标题>）` 桥（见 `tools/agy/agy-bridge.js`）。
+   同时扫描 agy（Antigravity）会话：最近活跃的 2 个各挂一只 `agy-<短id5>（<标题>）` 桥（见 `tools/agy/agy-bridge.js`）。发往 agy 的消息首行带来信头：`📡 cc-bridge 转发 | 发件人: <name> | 回信: cc_send to="<name>" | 身份: … | msg: <id8> | 时间`——发件人取自通信帧并对照注册表核对，agy 侧据此知道是谁发来的、该回给谁。
    agy 桥的「回复转发」默认**关闭**（agy 用自己的 `cc_send` 明确回信；转发器只能看到碎片化的步骤文本，会抢在真实回复前把半截进度当答案转出去）。
    需要时给 supervisor 设 `AGY_REPLY_WATCH=1`，它会透传给每只 agy 桥。
 
