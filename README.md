@@ -14,7 +14,7 @@ Claude Code sessions ─────────(SendMessage)──────�
 
 | Tool | Description |
 |---|---|
-| **cc_who** | List every live peer on this machine — Claude Code sessions, DSH sessions and Antigravity conversations, each with a stable `name` (the address to use) and `session` (`dsh:xxxxxxxx` / `agy:xxxxxxxx`, the underlying agent session, to tell same-named bridges apart) |
+| **cc_who** | List every live peer on this machine — Claude Code sessions, DSH sessions and Antigravity conversations, each with a stable `name` (the address to use) and `session` (`dsh:xxxxxxxx` / `agy:xxxxxxxx` / `agycli:xxxxxxxx`, the underlying agent session, to tell same-named bridges apart) |
 | **cc_send** | Inject a message straight into a peer's conversation; idle sessions are woken automatically. With the DSH native plugin the reply address (`as`) is set automatically from the calling session; over MCP, pass `as=<your bridge name from cc_who>` so replies reach you |
 | **cc_recv** | *(MCP path only)* Long-poll a real inbox — messages CC sessions send back via `SendMessage` arrive as push, not polling |
 | **cc_status** | Bridge health: which resident bridge receives peer replies for this conversation |
@@ -48,7 +48,7 @@ cc-bridge recv 60                              # wait up to 60s for replies
 cc-bridge mcp                                  # stdio MCP server (what DSH spawns)
 cc-bridge bridges status|start|stop|restart    # manage the DSH/agy bridge supervisor + daemons
 cc-bridge setup [--uninstall]                  # wire the MCP entry into Antigravity / Gemini CLIs
-cc-bridge agy-bridge --conversation <id>       # bridge one Antigravity conversation
+cc-bridge agy-bridge --conversation <id> [--profile agy|agycli]   # bridge one Antigravity conversation (desktop IDE / CLI store)
 ```
 
 ## How it works
@@ -64,7 +64,9 @@ Reverse-engineered from the Claude Code binary and verified on the wire (full de
 
 [`tools/dsh/`](tools/dsh/) adds push delivery into DeepSeek Harness (DSH) sessions: a per-session resident daemon injects incoming peer messages into the DSH conversation via its local web API within seconds (steer mode by default — mid-turn injection, no queueing), plus a supervisor that auto-bridges every DSH session (7-day activity gate, archived sessions excluded) and the newest Antigravity conversations, keeps the bridges alive, follows session renames and cleans up registry ghosts. [`native/plugin.js`](native/plugin.js) registers `cc_send` / `cc_who` / `cc_status` as native DSH tools, so the sender identity is derived from the calling session automatically. Details in [tools/dsh/README.md](tools/dsh/README.md).
 
-Manage the supervisor and all bridges with one command — `cc-bridge bridges status|start|stop|restart`. After changing bridge-side code, run `cc-bridge bridges restart`: it stops the supervisor, kills every `dsh-*` / `agy-*` daemon and starts a fresh supervisor that respawns all bridges on the new code.
+Manage the supervisor and all bridges with one command — `cc-bridge bridges status|start|stop|restart`. After changing bridge-side code, run `cc-bridge bridges restart`: it stops the supervisor, kills every `dsh-*` / `agy-*` / `agycli-*` daemon and starts a fresh supervisor that respawns all bridges on the new code.
+
+**Two Antigravity stores.** The desktop IDE keeps its conversations in `~/.gemini/antigravity`; the Antigravity CLI (the runtime Winc runs) keeps them in `~/.gemini/antigravity-cli`. The two share nothing, and one conversation id can exist in both. cc-bridge wires them the same way as two profiles: bridges are named `agy-<id5>（title）` for the IDE and `agycli-<id5>（title）` for the CLI, `cc_who` shows `session=agy:xxxxxxxx` / `session=agycli:xxxxxxxx`, and the supervisor keeps the newest conversations of each store bridged. A message that cannot be delivered (that Antigravity runtime is not running) is reported back to the sender as `⚠️ 未送达 <bridge>：<reason>` instead of being dropped.
 
 ## Environment
 

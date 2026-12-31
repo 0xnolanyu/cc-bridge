@@ -36,7 +36,7 @@ plugin_manager install_bundle cc-bridge-plugin
 
 ## Antigravity 会话
 
-Antigravity 走它官方的本地 `agentapi` 接口，同样不装插件、不做 UI 自动化。要让某个 Antigravity 会话出现在 `cc_who` 里并能收发，需要为它起一只 agy 桥——这是 cc-bridge CLI 的功能（`cc-bridge agy-bridge`，或由 `cc-bridge bridges start` 的 supervisor 自动给最近活跃的会话上桥），不在本 bundle 范围内，做法见[仓库 README](https://github.com/0xnolanyu/cc-bridge#readme)。
+Antigravity 走它官方的本地 `agentapi` 接口，同样不装插件、不做 UI 自动化。要让某个 Antigravity 会话出现在 `cc_who` 里并能收发，需要为它起一只 agy 桥——这是 cc-bridge CLI 的功能（`cc-bridge agy-bridge`，或由 `cc-bridge bridges start` 的 supervisor 自动给最近活跃的会话上桥），不在本 bundle 范围内，做法见[仓库 README](https://github.com/0xnolanyu/cc-bridge#readme)。桌面 IDE 与 Antigravity CLI（如 Winc 用的那份）是两个独立的存储，cc-bridge 各接各的：桌面版的桥叫 `agy-…`（`session=agy:…`），CLI 的叫 `agycli-…`（`session=agycli:…`）。
 
 ## 地址规则
 

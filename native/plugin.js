@@ -84,7 +84,7 @@ const ccWho = {
   name: 'cc_who',
   description:
     'List live agent sessions/peers visible on this machine (DSH, Claude Code, Antigravity). ' +
-    'Each row: name, status, pid, version, session (the underlying DSH session / agy conversation, e.g. dsh:18daa312 or agy:7eee3e5f, when the peer published one). ' +
+    'Each row: name, status, pid, version, session (the underlying session the bridge serves, when the peer published one: dsh:18daa312 for a DSH session, agy:7eee3e5f for an Antigravity desktop conversation, agycli:29a851e8 for an Antigravity CLI conversation — a separate store, so one conversation id can appear under both agy and agycli). ' +
     'Address peers by `name` — it is the stable address (short-id prefixes like dsh-a8c82 also resolve). ' +
     'The 6-hex id Claude Code shows in ListAgents is only a display alias of the pipe path and can change when a bridge restarts; never address by it.',
   parameters: { type: 'object', properties: {}, additionalProperties: false },

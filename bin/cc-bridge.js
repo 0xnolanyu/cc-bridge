@@ -88,12 +88,12 @@ function fail(e) { console.error('cc-bridge:', e.message || e); process.exit(1);
     };
     if (sub === 'start' || sub === 'restart') {
       if (sub === 'restart') {
-        // 1) stop supervisor, 2) kill every dsh-*/agy-* daemon, 3) start a fresh supervisor that respawns all.
+        // 1) stop supervisor, 2) kill every dsh-*/agy-*/agycli-* daemon, 3) start a fresh supervisor that respawns all.
         execFileSync(process.execPath, [TOOL, '--restart'], { stdio: 'inherit' });
         // give the killed daemons a moment to release their named pipes (max 8s)
         const reg = require('../lib/registry');
         for (let waited = 0; waited < 8000; waited += 250) {
-          const busy = reg.listPeers().some((p) => /^(dsh-|agy-)/.test(p.name) && reg.pidAlive(p.pid));
+          const busy = reg.listPeers().some((p) => /^(dsh-|agy-|agycli-)/.test(p.name) && reg.pidAlive(p.pid));
           if (!busy) break;
           await new Promise((r) => setTimeout(r, 250));
         }
@@ -101,7 +101,7 @@ function fail(e) { console.error('cc-bridge:', e.message || e); process.exit(1);
       const pid = startDetached();
       console.log(`supervisor started pid=${pid}`);
       await new Promise((r) => setTimeout(r, 3000));
-      const rows = require('../lib/registry').listPeers().filter((p) => /^(dsh-|agy-)/.test(p.name));
+      const rows = require('../lib/registry').listPeers().filter((p) => /^(dsh-|agy-|agycli-)/.test(p.name));
       console.log(`daemons up: ${rows.length}`);
       console.log(`log: ${path.join(os.homedir(), '.cc-bridge', 'supervisor.log')}`);
       return;
@@ -113,7 +113,7 @@ function fail(e) { console.error('cc-bridge:', e.message || e); process.exit(1);
     // status (default)
     const pid = readLock();
     const alive = Number.isFinite(pid) && require('../lib/registry').pidAlive(pid);
-    const rows = require('../lib/registry').listPeers().filter((p) => /^(dsh-|agy-)/.test(p.name));
+    const rows = require('../lib/registry').listPeers().filter((p) => /^(dsh-|agy-|agycli-)/.test(p.name));
     console.log(`supervisor ${alive ? 'running pid=' + pid : 'NOT running'} | daemons=${rows.length}`);
     console.log(rows.map((p) => `${p.name.padEnd(40)} pid=${p.pid} alive=${require('../lib/registry').pidAlive(p.pid)} session=${p.hasSession ? p.sessionId : '(none)'}`).join('\n'));
     return;
@@ -128,5 +128,6 @@ function fail(e) { console.error('cc-bridge:', e.message || e); process.exit(1);
     '  cc-bridge recv [--timeout ms]                   register + wait for one message\n' +
     '  cc-bridge mcp                                   run the stdio MCP server (bridge stays resident)\n' +
     '  cc-bridge setup [--uninstall]                   wire MCP entries into detected agent CLIs (agy)\n' +
-    '  cc-bridge agy-bridge --conversation <id> [--name n]  bridge one Antigravity conversation into the registry');
+    '  cc-bridge agy-bridge --conversation <id> [--profile agy|agycli] [--name n]\n' +
+    '                                                 bridge one Antigravity conversation into the registry (agy = desktop IDE store, agycli = CLI store)');
 })().catch(fail);

@@ -66,7 +66,7 @@ try {
 
   // 7. the daemon forwards through the formatter (guards against reverting to the raw text)
   const src = fs.readFileSync(path.join(__dirname, '..', 'tools', 'agy', 'agy-bridge.js'), 'utf8');
-  check(/const body = agy\.formatPeerMessage\(m, Date\.now\(\), \{ self: NAME \}\);\s*\n\s*await agy\.agySendMessage\(CONV, body, \{ asUser: AS_USER \}\);/.test(src)
+  check(/const body = agy\.formatPeerMessage\(m, Date\.now\(\), \{ self: NAME \}\);\s*\n\s*await agy\.agySendMessage\(CONV, body, \{ asUser: AS_USER, profile: KEY \}\);/.test(src)
     && !/agySendMessage\(CONV, text,/.test(src), 'agy-bridge.js forwards agy.formatPeerMessage(m, Date.now(), { self: NAME }), not the raw text');
 
   // 8. the reply hint names this conversation's own bridge: Antigravity's cc-bridge MCP server is
